@@ -7,6 +7,9 @@
 #include "psntoken.h"
 #include "systemdinhibit.h"
 #include "chiaki/remote/holepunch.h"
+#include <fluxa/frame_processor.h>
+#include <fluxa/remote_play_source.h>
+#include <fluxa/qml_bridge.h>
 #ifdef Q_OS_MACOS
 #include "macWakeSleep.h"
 #elif defined(Q_OS_WINDOWS)
@@ -292,6 +295,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
 
     const char *uri = "org.streetpea.chiaking";
     qmlRegisterSingletonInstance(uri, 1, 0, "Chiaki", this);
+    qmlRegisterSingletonInstance(uri, 1, 0, "Fluxa", new fluxa::QmlBridge(this)); // Fluxa state for the QML screens
     qmlRegisterUncreatableType<QmlMainWindow>(uri, 1, 0, "ChiakiWindow", {});
     qmlRegisterUncreatableType<QmlSettings>(uri, 1, 0, "ChiakiSettings", {});
     qmlRegisterUncreatableType<StreamSession>(uri, 1, 0, "ChiakiSession", {});
@@ -1120,14 +1124,23 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         return;
     }
 
-    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer]() {
+    // Fluxa: this session's input source and frame-processing stage (see fluxa/).
+    const fluxa::StreamInfo fluxa_info{
+        QStringLiteral("Remote Play"),
+        static_cast<int>(session_info.video_profile.width),
+        static_cast<int>(session_info.video_profile.height),
+        static_cast<int>(session_info.video_profile.max_fps)};
+    auto fluxa_source = std::make_shared<fluxa::RemotePlaySource>(session, fluxa_info);
+    auto fluxa_processor = std::make_shared<fluxa::FrameProcessor>(fluxa_info);
+
+    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer, fluxa_source, fluxa_processor]() {
         ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
         if (!decoder) {
             qCCritical(chiakiGui) << "Session has no FFmpeg decoder";
             return;
         }
         int32_t frames_lost;
-        ChiakiFfmpegFrame frame = chiaki_ffmpeg_decoder_pull_frame(decoder, &frames_lost);
+        ChiakiFfmpegFrame frame = fluxa_source->pullFrame(&frames_lost);
         if (!frame.frame)
             return;
         logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
@@ -1154,9 +1167,16 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
         const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
         QmlMainWindow *target_window = window;
-        QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
-            target_window->presentFrame(frame, frames_lost, delivery_us);
-        });
+        // Fluxa: frame-processing stage (pass-through in M1). Later one input frame can become
+        // several output frames; the lost-frame count belongs to the input, so only the first
+        // output frame carries it.
+        int32_t lost_to_report = frames_lost;
+        for (const ChiakiFfmpegFrame &out_frame : fluxa_processor->process(frame)) {
+            QMetaObject::invokeMethod(target_window, [target_window, out_frame, lost_to_report, delivery_us]() mutable {
+                target_window->presentFrame(out_frame, lost_to_report, delivery_us);
+            });
+            lost_to_report = 0;
+        }
     });
 
     StreamSession *session_for_connections = session;

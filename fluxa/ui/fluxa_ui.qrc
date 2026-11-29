@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/fluxa/ui">
+        <file>qmldir</file>
+        <file>FluxaTheme.qml</file>
+        <file>FluxaPresets.qml</file>
+        <file>FluxaButton.qml</file>
+        <file>FluxaTile.qml</file>
+        <file>FluxaHome.qml</file>
+        <file>FluxaStreamMenu.qml</file>
+        <file>FluxaSettings.qml</file>
+    </qresource>
+    <qresource prefix="/fluxa/shaders">
+        <file alias="Sharpen.glsl">../shaders/Sharpen.glsl</file>
+    </qresource>
+</RCC>
+

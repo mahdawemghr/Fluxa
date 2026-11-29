@@ -1,0 +1,8 @@
+singleton FluxaTheme FluxaTheme.qml
+singleton FluxaPresets FluxaPresets.qml
+FluxaButton FluxaButton.qml
+FluxaTile FluxaTile.qml
+FluxaHome FluxaHome.qml
+FluxaStreamMenu FluxaStreamMenu.qml
+FluxaSettings FluxaSettings.qml
+

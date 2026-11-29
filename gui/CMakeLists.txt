@@ -88,11 +88,16 @@ elseif(WIN32)
 	)
 endif()
 
+# Fluxa: extra sources live in ../fluxa (kept separate from upstream code)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../fluxa/fluxa.cmake)
+list(APPEND SOURCE_FILES ${FLUXA_SOURCES})
+
 add_executable(chiaki WIN32
 		${RESOURCE_FILES}
 		${SOURCE_FILES}
 )
-target_include_directories(chiaki PRIVATE include)
+target_include_directories(chiaki PRIVATE include ${FLUXA_INCLUDE_DIR})
+include(${CMAKE_CURRENT_SOURCE_DIR}/../fluxa/fluxa_link.cmake)
 
 add_library(placebo-libav-impl src/libav_impl.c)
 target_link_libraries(placebo-libav-impl PkgConfig::LIBPLACEBO FFMPEG::avcodec FFMPEG::avutil FFMPEG::avformat)

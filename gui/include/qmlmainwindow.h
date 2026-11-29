@@ -131,6 +131,9 @@ public:
 
     bool amdCard() const;
     bool nvidiaCard() const;
+    // Fluxa: the first-launch GPU check on the settings page reads these
+    Q_PROPERTY(bool nvidiaCard READ nvidiaCard)
+    Q_PROPERTY(bool amdCard READ amdCard)
     bool wasMaximized() const { return was_maximized; };
     bool isWindowAdjustable() const { return is_window_adjustable; }
     void setWindowAdjustable(bool adjustable) { is_window_adjustable = adjustable; }
@@ -463,6 +466,7 @@ private:
     pl_options renderparams_opts = {};
     bool renderparams_changed = false;
     const struct pl_hook *fsr_hook = nullptr;
+    const struct pl_hook *fluxa_sharpen_hook = nullptr; // Fluxa: adaptive sharpening (fluxa/shaders/Sharpen.glsl)
     const struct pl_hook *fsrcnnx_hook_8 = nullptr;
     const struct pl_hook *fsrcnnx_hook_16 = nullptr;
 

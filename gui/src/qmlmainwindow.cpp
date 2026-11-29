@@ -1,5 +1,6 @@
 #include "qmlmainwindow.h"
 #include "qmlbackend.h"
+#include <fluxa/live_state.h>
 #include "qmlsvgprovider.h"
 #include "chiaki/log.h"
 #include "chiaki/time.h"
@@ -173,6 +174,12 @@ public:
         packetLossRow = makeRow(tr("packet loss"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, packetLossValue);
         droppedFramesRow = makeRow(tr("dropped frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, droppedFramesValue);
         lostFramesRow = makeRow(tr("lost frames"), QColor(QStringLiteral("#ef9a9a")), titleFont, valueFont, lostFramesValue);
+        // Fluxa: frame generation state, refreshed once a second while the overlay is visible
+        fluxaModeRow = makeRow(tr("frame generation"), QColor(QStringLiteral("#a5d6a7")), titleFont, valueFont, fluxaModeValue);
+        fluxaFpsRow = makeRow(tr("fps in/out"), QColor(QStringLiteral("#a5d6a7")), titleFont, valueFont, fluxaFpsValue);
+        fluxaTimer = new QTimer(this);
+        fluxaTimer->setInterval(1000);
+        connect(fluxaTimer, &QTimer::timeout, this, &StatsOverlayWidget::refresh);
 
         outer->addWidget(panel, 0, Qt::AlignRight | Qt::AlignVCenter);
 
@@ -200,7 +207,9 @@ public:
             updateTransientParent();
             if (owner)
                 owner->requestActivate();
+            fluxaTimer->start();
         } else {
+            fluxaTimer->stop();
             if (QWindow *overlay_window = windowHandle())
                 overlay_window->setTransientParent(nullptr);
             hide();
@@ -272,6 +281,21 @@ public:
             lostFramesValue->setText(QString::number(session->GetFramesLost()));
         else
             lostFramesValue->clear();
+
+        // Fluxa rows
+        const fluxa::LiveState &fluxa_live = fluxa::LiveState::get();
+        QString mode_text;
+        switch (fluxa_live.mode()) {
+        case fluxa::FrameGenMode::Off:         mode_text = tr("off (Ctrl+G)"); break;
+        case fluxa::FrameGenMode::Active:      mode_text = tr("2x"); break;
+        case fluxa::FrameGenMode::Paused:      mode_text = tr("2x paused (too slow)"); break;
+        case fluxa::FrameGenMode::Unavailable: mode_text = tr("not available"); break;
+        }
+        fluxaModeRow->setVisible(hasSession);
+        fluxaModeValue->setText(mode_text);
+        const bool generating = fluxa_live.mode() == fluxa::FrameGenMode::Active || fluxa_live.mode() == fluxa::FrameGenMode::Paused;
+        fluxaFpsRow->setVisible(hasSession && generating);
+        fluxaFpsValue->setText(QStringLiteral("%1 → %2").arg(fluxa_live.fpsIn(), 0, 'f', 0).arg(fluxa_live.fpsOut(), 0, 'f', 0));
     }
 
 private:
@@ -290,6 +314,11 @@ private:
     QLabel *packetLossValue = nullptr;
     QLabel *droppedFramesValue = nullptr;
     QLabel *lostFramesValue = nullptr;
+    QWidget *fluxaModeRow = nullptr;
+    QWidget *fluxaFpsRow = nullptr;
+    QLabel *fluxaModeValue = nullptr;
+    QLabel *fluxaFpsValue = nullptr;
+    QTimer *fluxaTimer = nullptr;
 };
 
 class DeferredPresentPacerThread final : public QThread
@@ -2682,6 +2711,7 @@ QmlMainWindow::~QmlMainWindow()
     // User shader hooks hold a reference to the GPU (their descriptors destroy
     // buffers/textures via p->gpu), so they must be released before the GPU is.
     pl_mpv_user_shader_destroy(&fsr_hook);
+    pl_mpv_user_shader_destroy(&fluxa_sharpen_hook);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_8);
     pl_mpv_user_shader_destroy(&fsrcnnx_hook_16);
     if (render_backend == RenderBackend::Vulkan) {
@@ -5326,6 +5356,7 @@ renderer_backend_ready:
     pl_options_reset(this->renderparams_opts, &pl_render_high_quality_params);
     this->renderparams_changed = true;
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
+    this->fluxa_sharpen_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/fluxa/shaders/Sharpen.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
 
@@ -7539,10 +7570,24 @@ void QmlMainWindow::render()
                                                fsr_hook, fsrcnnx_hook_8, fsrcnnx_hook_16);
         }
     }
-    const struct pl_hook *active_hooks[] = {fsrcnnx_hook};
-    if (fsrcnnx_hook) {
+    // The upscaler hook (if any), plus Fluxa's sharpening hook when the strength is above zero.
+    // The strength is a shader parameter that is updated here for every frame.
+    const struct pl_hook *active_hooks[2] = {fsrcnnx_hook, nullptr};
+    int num_active_hooks = fsrcnnx_hook ? 1 : 0;
+    const float fluxa_sharpening = static_cast<float>(fluxa::LiveState::get().sharpening());
+    if (fluxa_sharpen_hook && fluxa_sharpening > 0.005f) {
+        for (int i = 0; i < fluxa_sharpen_hook->num_parameters; i++) {
+            const struct pl_hook_par &par = fluxa_sharpen_hook->parameters[i]; // the entry is read-only, its value (par.data) is writable by design
+            if (par.data && !strcmp(par.name, "sharpness"))
+                par.data->f = fluxa_sharpening;
+        }
+        active_hooks[num_active_hooks++] = fluxa_sharpen_hook;
+    }
+    if (num_active_hooks > 0) {
         params.hooks = active_hooks;
-        params.num_hooks = 1;
+        params.num_hooks = num_active_hooks;
+    }
+    if (fsrcnnx_hook) {
         switch (video_preset) {
         case VideoPreset::HighQualitySpatial:
             if (fsrcnnx_hook == fsr_hook)
@@ -7680,6 +7725,9 @@ bool QmlMainWindow::handleShortcut(QKeyEvent *event)
         return true;
     case Qt::Key_O:
         emit menuRequested();
+        return true;
+    case Qt::Key_G: // Fluxa: frame generation on/off
+        fluxa::LiveState::get().toggleFrameGen();
         return true;
     case Qt::Key_Q:
 #ifndef Q_OS_MACOS

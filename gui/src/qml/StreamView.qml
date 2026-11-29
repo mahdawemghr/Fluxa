@@ -7,6 +7,7 @@ import QtQuick.Window
 import org.streetpea.chiaking
 
 import "controls" as C
+import "qrc:/fluxa/ui"
 
 Item {
     id: view
@@ -16,7 +17,7 @@ Item {
     property bool sessionLoading: true
     property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
-    readonly property int streamMenuHeight: 200
+    readonly property int streamMenuHeight: 340 // Fluxa's menu has more room than upstream's 200
     readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
@@ -449,6 +450,24 @@ Item {
         }
     }
 
+    // Fluxa's stream menu (fluxa/ui/FluxaStreamMenu.qml). Upstream's menu below is kept, unused.
+    Component {
+        id: fluxaMenuComponent
+
+        FluxaStreamMenu {
+            onCloseRequested: menuController.close()
+            onDisplaySettingsRequested: {
+                menuController.close();
+                root.openDisplaySettings();
+            }
+            onPlaceboSettingsRequested: {
+                menuController.close();
+                root.openPlaceboSettings();
+            }
+            onMainViewRequested: root.showMainView()
+        }
+    }
+
     Component {
         id: menuContentComponent
 
@@ -878,7 +897,7 @@ Item {
             id: inlineMenuContent
             anchors.fill: parent
             active: !useSeparateMenuWindow
-            sourceComponent: menuContentComponent
+            sourceComponent: fluxaMenuComponent
         }
     }
 
@@ -1303,3 +1322,4 @@ Item {
         }
     }
 }
+

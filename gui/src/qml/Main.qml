@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 
 import org.streetpea.chiaking
+import "qrc:/fluxa/ui"
 
 Item {
     id: root
@@ -12,7 +13,7 @@ Item {
     readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
     property bool useSeparateStreamSettingsWindows: false
     Material.theme: Material.Dark
-    Material.accent: "#00a7ff"
+    Material.accent: FluxaTheme.accent
 
     function controllerButton(name) {
         let type = "deck";
@@ -564,7 +565,7 @@ Item {
 
     Component {
         id: mainViewComponent
-        MainView { }
+        FluxaHome { } // Fluxa's Home screen; upstream's MainView.qml is kept as is
     }
 
     Component {
@@ -637,3 +638,4 @@ Item {
         ControllerMappingDialog { }
     }
 }
+

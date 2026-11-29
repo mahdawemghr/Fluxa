@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "skills": {
+    "qt-qml": {
+      "source": "TheQtCompanyRnD/agent-skills",
+      "commit": "dce029506599e3a01bd628d106b005b37c17f525",
+      "sourceType": "github",
+      "skillPath": "skills/qt-qml/SKILL.md",
+      "computedHash": "784148bfd5e8d913fddc4e145d9e1fcfbf1073ce4f006b77b7b87128060642ea"
+    },
+    "qt-qml-review": {
+      "source": "TheQtCompanyRnD/agent-skills",
+      "commit": "dce029506599e3a01bd628d106b005b37c17f525",
+      "sourceType": "github",
+      "skillPath": "skills/qt-qml-review/SKILL.md",
+      "computedHash": "e82bb295cd26ea46edc9870ab91da9d8a08022565ffe841db21b4ba5676125ea"
+    }
+  }
+}

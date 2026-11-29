@@ -1,0 +1,13 @@
+diff --git a/src/cpu.cpp b/src/cpu.cpp
+index 197093d..bf99461 100644
+--- a/src/cpu.cpp
++++ b/src/cpu.cpp
+@@ -628,7 +628,7 @@ int cpu_support_arm_svef32mm()
+ static inline void x86_cpuid(int level, unsigned int out[4])
+ {
+ #if defined(_MSC_VER)
+-    __cpuid((int*)out, level);
++    __cpuidex((int*)out, level, 0); // Fluxa: clang-cl defines __cpuid as a macro (cpuid.h)
+ #elif defined(__clang__) || defined(__GNUC__)
+     __get_cpuid(level, out, out + 1, out + 2, out + 3);
+ #else
