@@ -154,6 +154,9 @@ public:
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     Q_INVOKABLE void setStatsOverlayActive(bool active);
+    // Fluxa: the screen picker. Moves the window to the screen with this name (see the Fluxa settings).
+    Q_INVOKABLE bool moveToScreen(const QString &name);
+    Q_INVOKABLE QString currentScreenName() const;
     Q_INVOKABLE void noteLoadingTransitionComplete();
     Q_INVOKABLE void presentStartupWarmupFrame(unsigned width, unsigned height, bool hdr);
     void armVerbosePlaceboQuietWindow();

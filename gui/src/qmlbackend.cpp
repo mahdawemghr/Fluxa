@@ -1131,7 +1131,21 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         static_cast<int>(session_info.video_profile.height),
         static_cast<int>(session_info.video_profile.max_fps)};
     auto fluxa_source = std::make_shared<fluxa::RemotePlaySource>(session, fluxa_info);
-    auto fluxa_processor = std::make_shared<fluxa::FrameProcessor>(fluxa_info);
+    // Pictures to display reach the window through this callback: at once when frame generation is off,
+    // and from the generator's own threads when it is on (hence the queued call into the GUI thread)
+    QPointer<QmlMainWindow> fluxa_window(window);
+    auto fluxa_processor = std::make_shared<fluxa::FrameProcessor>(fluxa_info,
+        [fluxa_window](ChiakiFfmpegFrame out_frame, int32_t lost) {
+            const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            QmlMainWindow *w = fluxa_window.data();
+            if (!w) {
+                av_frame_free(&out_frame.frame);
+                return;
+            }
+            QMetaObject::invokeMethod(w, [w, out_frame, lost, delivery_us]() mutable {
+                w->presentFrame(out_frame, lost, delivery_us);
+            });
+        });
 
     connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer, fluxa_source, fluxa_processor]() {
         ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
@@ -1165,18 +1179,9 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
             frame.recovered = true;
         }
 
-        const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        QmlMainWindow *target_window = window;
-        // Fluxa: frame-processing stage (pass-through in M1). Later one input frame can become
-        // several output frames; the lost-frame count belongs to the input, so only the first
-        // output frame carries it.
-        int32_t lost_to_report = frames_lost;
-        for (const ChiakiFfmpegFrame &out_frame : fluxa_processor->process(frame)) {
-            QMetaObject::invokeMethod(target_window, [target_window, out_frame, lost_to_report, delivery_us]() mutable {
-                target_window->presentFrame(out_frame, lost_to_report, delivery_us);
-            });
-            lost_to_report = 0;
-        }
+        // Fluxa: frame-processing stage. The pictures to display (one per real frame, or several with
+        // frame generation) come back through the callback above.
+        fluxa_processor->process(frame, frames_lost);
     });
 
     StreamSession *session_for_connections = session;

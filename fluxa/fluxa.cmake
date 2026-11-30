@@ -5,6 +5,8 @@
 
 set(FLUXA_SOURCES
 	${CMAKE_CURRENT_LIST_DIR}/include/fluxa/input_source.h
+	${CMAKE_CURRENT_LIST_DIR}/include/fluxa/gpu_test.h
+	${CMAKE_CURRENT_LIST_DIR}/src/gpu_test.cpp
 	${CMAKE_CURRENT_LIST_DIR}/include/fluxa/network_test.h
 	${CMAKE_CURRENT_LIST_DIR}/src/network_test.cpp
 	${CMAKE_CURRENT_LIST_DIR}/include/fluxa/qml_bridge.h
@@ -29,8 +31,8 @@ if(EXISTS ${FLUXA_NCNN_DIR}/CMakeLists.txt)
 	set(FLUXA_HAVE_RIFE ON)
 	list(APPEND FLUXA_SOURCES
 		${CMAKE_CURRENT_LIST_DIR}/include/fluxa/rife_interpolator.h
-		${CMAKE_CURRENT_LIST_DIR}/include/fluxa/frame_gen_2x.h
-		${CMAKE_CURRENT_LIST_DIR}/src/frame_gen_2x.cpp
+		${CMAKE_CURRENT_LIST_DIR}/include/fluxa/frame_gen.h
+		${CMAKE_CURRENT_LIST_DIR}/src/frame_gen.cpp
 	)
 	add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/third-party/rife ${CMAKE_BINARY_DIR}/fluxa-rife)
 	message(STATUS "Fluxa: frame generation (RIFE) enabled")

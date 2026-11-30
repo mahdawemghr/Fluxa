@@ -49,9 +49,53 @@ Popup {
         switch (name) {
         case "performance": return qsTr("Lowest delay. Fast scaling, no frame generation, no sharpening. For fast games.");
         case "balanced": return qsTr("Clean picture with light sharpening. No frame generation, no extra delay.");
-        case "quality": return qsTr("Spatial upscaler, sharper picture and 2x frame generation. Adds about one frame of delay.");
+        case "quality": return qsTr("Spatial upscaler, a little sharpening and frame generation that fills your screen. Adds about one frame of delay.");
         default: return "";
         }
+    }
+
+    readonly property var multiplierChoices: [
+        { label: qsTr("Off"), value: -1 },
+        { label: qsTr("Auto"), value: 0 },
+        { label: "2x", value: 2 },
+        { label: "3x", value: 3 },
+        { label: "4x", value: 4 }
+    ]
+    readonly property var qualityChoices: [
+        { label: qsTr("Best"), value: 0 },
+        { label: qsTr("Fast"), value: 1 },
+        { label: qsTr("Turbo"), value: 2 }
+    ]
+
+    function scaleName(scale) {
+        return scale === 0 ? qsTr("Best") : (scale >= 720 ? qsTr("Fast (720p)") : qsTr("Turbo (540p)"));
+    }
+
+    // The stream size the speed test uses: the PS5 setting for streaming at home (1 = 360p ... 4 = 1080p)
+    function streamSize() {
+        switch (Chiaki.settings.resolutionLocalPS5) {
+        case 1: return Qt.size(640, 360);
+        case 2: return Qt.size(960, 540);
+        case 3: return Qt.size(1280, 720);
+        default: return Qt.size(1920, 1080);
+        }
+    }
+
+    function chooseMultiplier(value) {
+        if (value < 0) {
+            Fluxa.frameGenRequested = false;
+        } else {
+            Fluxa.frameGenMultiplier = value;
+            Fluxa.frameGenRequested = true;
+        }
+        markCustom();
+    }
+
+    function applyAdvice(advice) {
+        Fluxa.frameGenMultiplier = advice.multiplier;
+        Fluxa.frameGenQuality = advice.quality;
+        Fluxa.frameGenRequested = true;
+        markCustom();
     }
 
     // Changing something by hand means the picture no longer matches a preset
@@ -259,26 +303,62 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        RowLayout {
-                            spacing: 12
+                        Label {
+                            text: qsTr("Pictures per real frame")
+                            color: FluxaTheme.textSecondary
+                            font.pixelSize: 16
+                        }
 
-                            FluxaButton {
-                                focusPolicy: Qt.StrongFocus
-                                enabled: Fluxa.frameGenAvailable
-                                implicitHeight: 52
-                                fontSize: 18
-                                active: Fluxa.frameGenRequested
-                                text: Fluxa.frameGenRequested ? qsTr("2x  ON") : qsTr("2x  OFF")
-                                onClicked: {
-                                    Fluxa.frameGenRequested = !Fluxa.frameGenRequested;
-                                    panel.markCustom();
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Repeater {
+                                model: panel.multiplierChoices
+                                delegate: FluxaButton {
+                                    required property var modelData
+                                    focusPolicy: Qt.StrongFocus
+                                    enabled: Fluxa.frameGenAvailable
+                                    implicitHeight: 48
+                                    fontSize: 18
+                                    text: modelData.label
+                                    active: modelData.value < 0 ? !Fluxa.frameGenRequested : (Fluxa.frameGenRequested && Fluxa.frameGenMultiplier === modelData.value)
+                                    onClicked: panel.chooseMultiplier(modelData.value)
+                                }
+                            }
+                        }
+
+                        Label {
+                            text: qsTr("Quality of the new pictures (the best it may start with)")
+                            color: FluxaTheme.textSecondary
+                            font.pixelSize: 16
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Repeater {
+                                model: panel.qualityChoices
+                                delegate: FluxaButton {
+                                    required property var modelData
+                                    focusPolicy: Qt.StrongFocus
+                                    enabled: Fluxa.frameGenAvailable
+                                    implicitHeight: 48
+                                    fontSize: 18
+                                    text: modelData.label
+                                    active: Fluxa.frameGenQuality === modelData.value
+                                    onClicked: {
+                                        Fluxa.frameGenQuality = modelData.value;
+                                        panel.markCustom();
+                                    }
                                 }
                             }
 
                             FluxaButton {
                                 focusPolicy: Qt.StrongFocus
                                 enabled: Fluxa.frameGenAvailable
-                                implicitHeight: 52
+                                implicitHeight: 48
                                 fontSize: 18
                                 active: Fluxa.startWithFrameGen
                                 text: qsTr("Start with it on")
@@ -290,15 +370,84 @@ Popup {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             font.pixelSize: 16
-                            color: !Fluxa.frameGenAvailable ? FluxaTheme.warning : (Fluxa.frameGenMode === 2 ? FluxaTheme.warning : FluxaTheme.textSecondary)
+                            color: !Fluxa.frameGenAvailable ? FluxaTheme.warning : (Fluxa.frameGenMode === 2 ? FluxaTheme.warning : (Fluxa.frameGenMode === 1 ? FluxaTheme.success : FluxaTheme.textSecondary))
                             text: {
                                 if (!Fluxa.frameGenAvailable)
                                     return qsTr("This build does not include frame generation.");
-                                if (Fluxa.frameGenMode === 1)
-                                    return qsTr("Generating now: %1 → %2 fps.").arg(Fluxa.fpsIn.toFixed(0)).arg(Fluxa.fpsOut.toFixed(0));
+                                if (Fluxa.frameGenMode === 1) {
+                                    let t = qsTr("Generating now: %1x, %2 quality, %3 \u2192 %4 fps, using %5% of the frame time.").arg(Fluxa.effectiveMultiplier).arg(panel.scaleName(Fluxa.effectiveScale)).arg(Fluxa.fpsIn.toFixed(0)).arg(Fluxa.fpsOut.toFixed(0)).arg(Fluxa.loadPercent);
+                                    if (Fluxa.frameGenMultiplier >= 2 && Fluxa.effectiveMultiplier < Fluxa.frameGenMultiplier)
+                                        t += " " + qsTr("It stepped down from %1x because this PC could not keep up.").arg(Fluxa.frameGenMultiplier);
+                                    return t;
+                                }
                                 if (Fluxa.frameGenMode === 2)
-                                    return qsTr("Paused: it could not keep up with the stream. It tries again by itself.");
-                                return qsTr("Adds one picture between each pair of frames. Costs about one frame of delay (17 ms at 60 fps). Ctrl+G turns it on or off any time during a stream.");
+                                    return qsTr("Paused: it could not keep up with the stream even at the lowest step. It tries again by itself.");
+                                return qsTr("Adds pictures between the real frames. Auto fills your screen (%1 Hz). Costs about one frame of delay (17 ms at 60 fps). Ctrl+G turns it on or off any time during a stream.").arg(Fluxa.refreshRate > 0 ? Fluxa.refreshRate : qsTr("unknown"));
+                            }
+                        }
+
+                        // ---- the graphics card test ----
+                        RowLayout {
+                            spacing: 14
+                            visible: Fluxa.frameGenAvailable
+
+                            FluxaButton {
+                                focusPolicy: Qt.StrongFocus
+                                implicitHeight: 48
+                                fontSize: 17
+                                enabled: !Fluxa.gpuTest.running
+                                text: Fluxa.gpuTest.running ? qsTr("Testing\u2026") : qsTr("Test my graphics card")
+                                onClicked: {
+                                    const size = panel.streamSize();
+                                    Fluxa.gpuTest.start(size.width, size.height, Chiaki.settings.fpsLocalPS5, Fluxa.refreshRate);
+                                }
+                            }
+
+                            ProgressBar {
+                                Layout.preferredWidth: 220
+                                visible: Fluxa.gpuTest.running
+                                indeterminate: true
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: Fluxa.gpuTest.hasResult && !Fluxa.gpuTest.running
+
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: FluxaTheme.danger
+                                font.pixelSize: 16
+                                visible: !!Fluxa.gpuTest.result.error
+                                text: Fluxa.gpuTest.result.error ? Fluxa.gpuTest.result.error : ""
+                            }
+
+                            Label {
+                                visible: !Fluxa.gpuTest.result.error
+                                color: FluxaTheme.textPrimary
+                                font.pixelSize: 16
+                                text: qsTr("Time to make one new picture: %1 ms at %2\u00d7%3, %4 ms at 720p, %5 ms at 540p").arg(Number(Fluxa.gpuTest.result.msNative).toFixed(1)).arg(Fluxa.gpuTest.result.width).arg(Fluxa.gpuTest.result.height).arg(Number(Fluxa.gpuTest.result.ms720).toFixed(1)).arg(Number(Fluxa.gpuTest.result.ms540).toFixed(1))
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                visible: !Fluxa.gpuTest.result.error
+                                color: Fluxa.gpuTest.result.advice && Fluxa.gpuTest.result.advice.possible ? FluxaTheme.success : FluxaTheme.warning
+                                font.pixelSize: 17
+                                font.weight: Font.DemiBold
+                                text: Fluxa.gpuTest.result.advice ? Fluxa.gpuTest.result.advice.text : ""
+                            }
+
+                            FluxaButton {
+                                focusPolicy: Qt.StrongFocus
+                                implicitHeight: 48
+                                fontSize: 17
+                                visible: !Fluxa.gpuTest.result.error && Fluxa.gpuTest.result.advice && Fluxa.gpuTest.result.advice.possible
+                                text: qsTr("Use this setting")
+                                onClicked: panel.applyAdvice(Fluxa.gpuTest.result.advice)
                             }
                         }
 
@@ -347,6 +496,58 @@ Popup {
                     }
                 }
 
+                // ---- Screen ----
+                FluxaTile {
+                    title: qsTr("Screen")
+                    Layout.fillWidth: true
+                    implicitHeight: screenColumn.implicitHeight + 70
+
+                    ColumnLayout {
+                        id: screenColumn
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: FluxaTheme.textSecondary
+                            font.pixelSize: 16
+                            text: Fluxa.screens.length > 1
+                                  ? qsTr("Choose which screen the Fluxa window uses. Frame generation set to Auto fills the refresh rate of that screen (%1 Hz now).").arg(Fluxa.refreshRate)
+                                  : qsTr("Only one screen was found (%1 Hz). With more than one, you can pick the one Fluxa should use here.").arg(Fluxa.refreshRate)
+                        }
+
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            FluxaButton {
+                                focusPolicy: Qt.StrongFocus
+                                implicitHeight: 52
+                                fontSize: 17
+                                active: Fluxa.preferredScreen === ""
+                                text: qsTr("Automatic")
+                                onClicked: Fluxa.preferredScreen = ""
+                            }
+
+                            Repeater {
+                                model: Fluxa.screens
+                                delegate: FluxaButton {
+                                    required property var modelData
+                                    focusPolicy: Qt.StrongFocus
+                                    implicitHeight: 52
+                                    fontSize: 17
+                                    active: Fluxa.preferredScreen === modelData.name
+                                    text: qsTr("%1  %2\u00d7%3 at %4 Hz").arg(modelData.label).arg(modelData.width).arg(modelData.height).arg(modelData.refreshRate) + (modelData.primary ? qsTr("  (main)") : "") + (modelData.current ? qsTr("  \u2022 in use") : "")
+                                    onClicked: {
+                                        Fluxa.preferredScreen = modelData.name;
+                                        Chiaki.window.moveToScreen(modelData.name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // ---- Sharpening ----
                 FluxaTile {
                     title: qsTr("Sharpening")

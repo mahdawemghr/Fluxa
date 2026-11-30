@@ -17,6 +17,12 @@ Pane {
     padding: 0
     background: Rectangle { color: FluxaTheme.background }
 
+    // Put the window on the screen chosen in the Fluxa settings (once, when Home first shows)
+    Component.onCompleted: {
+        if (Fluxa.preferredScreen !== "")
+            Chiaki.window.moveToScreen(Fluxa.preferredScreen);
+    }
+
     // First time the Home screen shows: the same one-off questions Chiaki-ng asks (Steam shortcut, PSN)
     StackView.onActivated: {
         forceActiveFocus(Qt.TabFocusReason);

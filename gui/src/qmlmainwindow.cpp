@@ -5437,6 +5437,39 @@ void QmlMainWindow::fullscreenTime()
         was_maximized = false;
     showFullScreen();
 }
+QString QmlMainWindow::currentScreenName() const
+{
+    return screen() ? screen()->name() : QString();
+}
+
+// Fluxa: moves the window to another screen, keeping fullscreen if it was fullscreen. A window can only
+// change screen while it is not fullscreen, so it leaves fullscreen first and returns to it.
+bool QmlMainWindow::moveToScreen(const QString &name)
+{
+    QScreen *target = nullptr;
+    for (QScreen *s : QGuiApplication::screens()) {
+        if (s->name() == name) {
+            target = s;
+            break;
+        }
+    }
+    if (!target)
+        return false;
+    if (target == screen())
+        return true;
+    const bool fullscreen = windowState() == Qt::WindowFullScreen;
+    if (fullscreen)
+        showNormal();
+    setScreen(target);
+    const QRect area = target->availableGeometry();
+    QSize wanted = size().boundedTo(area.size());
+    setGeometry(QRect(area.center() - QPoint(wanted.width() / 2, wanted.height() / 2), wanted));
+    if (fullscreen)
+        showFullScreen();
+    qCInfo(chiakiGui) << "Fluxa: moved the window to screen" << name;
+    return true;
+}
+
 void QmlMainWindow::update()
 {
     Q_ASSERT(QThread::currentThread() == QGuiApplication::instance()->thread());

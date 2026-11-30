@@ -7,18 +7,21 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QScreen>
 #include <QStandardPaths>
+#include <QWindow>
 #include <QtGlobal>
 
 namespace fluxa {
 
 namespace {
 
-constexpr int kSettingsVersion = 1;
+constexpr int kSettingsVersion = 2;
 
 QString presetOrDefault(const QString &value)
 {
@@ -26,11 +29,17 @@ QString presetOrDefault(const QString &value)
 	return known.contains(value) ? value : QStringLiteral("balanced");
 }
 
+int validMultiplier(int value)
+{
+	return (value == 0 || (value >= 2 && value <= 4)) ? value : 2;
+}
+
 } // namespace
 
 QmlBridge::QmlBridge(QObject *parent)
 	: QObject(parent)
 	, network_test(new NetworkTest(this))
+	, gpu_test(new GpuTest(this))
 {
 	load();
 
@@ -38,15 +47,26 @@ QmlBridge::QmlBridge(QObject *parent)
 	LiveState &live = LiveState::get();
 	live.setSharpening(sharpening_);
 	live.setSceneCutThreshold(scene_cut_threshold);
-	// FLUXA_FRAMEGEN=2x (set in the environment) wins over the saved start-up choice
+	// FLUXA_FRAMEGEN (set in the environment) wins over the saved start-up choice
 	if (qEnvironmentVariable("FLUXA_FRAMEGEN").isEmpty())
 		live.setFrameGenRequested(start_with_frame_gen);
 
 	last_requested = frameGenRequested();
 	last_mode = frameGenMode();
+	last_refresh = refreshRate();
+	live.setTargetRefreshHz(last_refresh);
 	timer.setInterval(500);
 	connect(&timer, &QTimer::timeout, this, &QmlBridge::poll);
 	timer.start();
+
+	if (qGuiApp) {
+		connect(qGuiApp, &QGuiApplication::screenAdded, this, &QmlBridge::refreshScreens);
+		connect(qGuiApp, &QGuiApplication::screenRemoved, this, &QmlBridge::refreshScreens);
+		connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &QmlBridge::refreshScreens);
+	}
+
+	// A fresh measurement of this GPU (graphics card test) is kept for next time
+	connect(gpu_test, &GpuTest::resultChanged, this, [this]() { scheduleSave(); });
 
 	// Several quick changes (a slider drag) become a single write
 	save_timer.setSingleShot(true);
@@ -73,10 +93,7 @@ bool QmlBridge::frameGenAvailable() const
 #endif
 }
 
-bool QmlBridge::frameGenRequested() const
-{
-	return LiveState::get().frameGenRequested();
-}
+bool QmlBridge::frameGenRequested() const { return LiveState::get().frameGenRequested(); }
 
 void QmlBridge::setFrameGenRequested(bool on)
 {
@@ -84,20 +101,12 @@ void QmlBridge::setFrameGenRequested(bool on)
 	poll(); // tell QML right away instead of at the next tick
 }
 
-int QmlBridge::frameGenMode() const
-{
-	return static_cast<int>(LiveState::get().mode());
-}
-
-double QmlBridge::fpsIn() const
-{
-	return LiveState::get().fpsIn();
-}
-
-double QmlBridge::fpsOut() const
-{
-	return LiveState::get().fpsOut();
-}
+int QmlBridge::frameGenMode() const { return static_cast<int>(LiveState::get().mode()); }
+double QmlBridge::fpsIn() const { return LiveState::get().fpsIn(); }
+double QmlBridge::fpsOut() const { return LiveState::get().fpsOut(); }
+int QmlBridge::effectiveMultiplier() const { return LiveState::get().effectiveMultiplier(); }
+int QmlBridge::effectiveScale() const { return LiveState::get().effectiveScale(); }
+int QmlBridge::loadPercent() const { return LiveState::get().loadPercent(); }
 
 void QmlBridge::poll()
 {
@@ -117,6 +126,20 @@ void QmlBridge::poll()
 		last_fps_out = out;
 		emit fpsChanged();
 	}
+	const int multiplier = effectiveMultiplier(), scale = effectiveScale(), load = loadPercent();
+	if (multiplier != last_multiplier || scale != last_scale || load != last_load) {
+		last_multiplier = multiplier;
+		last_scale = scale;
+		last_load = load;
+		emit generationChanged();
+	}
+	// The refresh rate Auto fills follows the screen the window is on (it can be dragged to another monitor)
+	const int refresh = refreshRate();
+	if (refresh != last_refresh) {
+		last_refresh = refresh;
+		LiveState::get().setTargetRefreshHz(refresh);
+		emit screensChanged();
+	}
 }
 
 // ---------- saved settings ----------
@@ -128,6 +151,30 @@ void QmlBridge::setPreset(const QString &preset)
 		return;
 	preset_ = value;
 	emit presetChanged();
+	scheduleSave();
+}
+
+int QmlBridge::frameGenMultiplier() const { return LiveState::get().multiplierRequest(); }
+
+void QmlBridge::setFrameGenMultiplier(int multiplier)
+{
+	multiplier = validMultiplier(multiplier);
+	if (multiplier == frameGenMultiplier())
+		return;
+	LiveState::get().setMultiplierRequest(multiplier);
+	emit frameGenMultiplierChanged();
+	scheduleSave();
+}
+
+int QmlBridge::frameGenQuality() const { return LiveState::get().qualityRequest(); }
+
+void QmlBridge::setFrameGenQuality(int quality)
+{
+	quality = qBound(0, quality, 2);
+	if (quality == frameGenQuality())
+		return;
+	LiveState::get().setQualityRequest(quality);
+	emit frameGenQualityChanged();
 	scheduleSave();
 }
 
@@ -171,6 +218,80 @@ void QmlBridge::setGpuCheckDone(bool done)
 	scheduleSave();
 }
 
+// ---------- screens ----------
+
+// The screen the window is on: the focused window's, else the first visible window's, else the primary
+QScreen *QmlBridge::activeScreen() const
+{
+	if (!qGuiApp)
+		return nullptr;
+	if (QWindow *w = QGuiApplication::focusWindow())
+		if (w->screen())
+			return w->screen();
+	for (QWindow *w : QGuiApplication::topLevelWindows())
+		if (w->isVisible() && w->screen())
+			return w->screen();
+	return QGuiApplication::primaryScreen();
+}
+
+QVariantList QmlBridge::screens() const
+{
+	QVariantList list;
+	if (!qGuiApp)
+		return list;
+	QScreen *primary = QGuiApplication::primaryScreen();
+	QScreen *current = activeScreen();
+	for (QScreen *s : QGuiApplication::screens()) {
+		QVariantMap m;
+		const qreal ratio = s->devicePixelRatio();
+		const int width = static_cast<int>(s->size().width() * ratio + 0.5);
+		const int height = static_cast<int>(s->size().height() * ratio + 0.5);
+		// the model alone: the manufacturer text from the system is often cut off or a long company name
+		QString label = s->model().trimmed();
+		if (label.isEmpty())
+			label = s->name();
+		m.insert(QStringLiteral("name"), s->name());
+		m.insert(QStringLiteral("label"), label);
+		m.insert(QStringLiteral("width"), width);
+		m.insert(QStringLiteral("height"), height);
+		m.insert(QStringLiteral("refreshRate"), static_cast<int>(std::lround(s->refreshRate())));
+		m.insert(QStringLiteral("primary"), s == primary);
+		m.insert(QStringLiteral("current"), s == current);
+		list.append(m);
+	}
+	return list;
+}
+
+void QmlBridge::setPreferredScreen(const QString &name)
+{
+	if (name == preferred_screen)
+		return;
+	preferred_screen = name;
+	emit preferredScreenChanged();
+	emit screensChanged();
+	LiveState::get().setTargetRefreshHz(refreshRate());
+	scheduleSave();
+}
+
+int QmlBridge::refreshRate() const
+{
+	if (!qGuiApp)
+		return 0;
+	if (!preferred_screen.isEmpty())
+		for (QScreen *s : QGuiApplication::screens())
+			if (s->name() == preferred_screen)
+				return static_cast<int>(std::lround(s->refreshRate()));
+	QScreen *s = activeScreen();
+	return s ? static_cast<int>(std::lround(s->refreshRate())) : 0;
+}
+
+void QmlBridge::refreshScreens()
+{
+	last_refresh = refreshRate();
+	LiveState::get().setTargetRefreshHz(last_refresh);
+	emit screensChanged();
+}
+
 // ---------- profiles ----------
 
 QVariantList QmlBridge::profiles() const
@@ -195,6 +316,8 @@ void QmlBridge::saveProfile(const QString &title_id, const QString &name)
 	profile.insert(QStringLiteral("name"), name.isEmpty() ? title_id : name);
 	profile.insert(QStringLiteral("preset"), preset_);
 	profile.insert(QStringLiteral("frameGen"), frameGenRequested());
+	profile.insert(QStringLiteral("multiplier"), frameGenMultiplier());
+	profile.insert(QStringLiteral("quality"), frameGenQuality());
 	profile.insert(QStringLiteral("sharpening"), sharpening_);
 
 	bool replaced = false;
@@ -241,6 +364,8 @@ QVariantMap QmlBridge::applyProfileFor(const QString &title_id)
 			continue;
 		setPreset(o.value(QStringLiteral("preset")).toString());
 		setSharpening(o.value(QStringLiteral("sharpening")).toDouble());
+		setFrameGenMultiplier(o.value(QStringLiteral("multiplier")).toInt(2));
+		setFrameGenQuality(o.value(QStringLiteral("quality")).toInt(0));
 		setFrameGenRequested(o.value(QStringLiteral("frameGen")).toBool());
 		qCInfo(fluxaLog).noquote() << "[fluxa] applied the profile of" << title_id;
 		return o.toVariantMap();
@@ -273,7 +398,15 @@ void QmlBridge::load()
 	sharpening_ = qBound(0.0, o.value(QStringLiteral("sharpening")).toDouble(0.0), 1.0);
 	scene_cut_threshold = qBound(0.1, o.value(QStringLiteral("sceneCutThreshold")).toDouble(0.45), 0.9);
 	gpu_check_done = o.value(QStringLiteral("gpuCheckDone")).toBool(false);
+	preferred_screen = o.value(QStringLiteral("preferredScreen")).toString();
 	profiles_json = o.value(QStringLiteral("profiles")).toArray();
+
+	LiveState &live = LiveState::get();
+	live.setMultiplierRequest(validMultiplier(o.value(QStringLiteral("multiplier")).toInt(2)));
+	live.setQualityRequest(o.value(QStringLiteral("quality")).toInt(0));
+	const QJsonObject speed = o.value(QStringLiteral("gpuSpeed")).toObject();
+	if (speed.value(QStringLiteral("native")).toDouble() > 0.0)
+		live.setRifeBenchmark(speed.value(QStringLiteral("native")).toDouble(), speed.value(QStringLiteral("ms720")).toDouble(), speed.value(QStringLiteral("ms540")).toDouble());
 }
 
 void QmlBridge::scheduleSave()
@@ -283,13 +416,24 @@ void QmlBridge::scheduleSave()
 
 void QmlBridge::save()
 {
+	LiveState &live = LiveState::get();
 	QJsonObject o;
 	o.insert(QStringLiteral("version"), kSettingsVersion);
 	o.insert(QStringLiteral("preset"), preset_);
 	o.insert(QStringLiteral("startWithFrameGen"), start_with_frame_gen);
+	o.insert(QStringLiteral("multiplier"), live.multiplierRequest());
+	o.insert(QStringLiteral("quality"), live.qualityRequest());
 	o.insert(QStringLiteral("sharpening"), sharpening_);
 	o.insert(QStringLiteral("sceneCutThreshold"), scene_cut_threshold);
 	o.insert(QStringLiteral("gpuCheckDone"), gpu_check_done);
+	o.insert(QStringLiteral("preferredScreen"), preferred_screen);
+	if (live.rifeMsNative() > 0.0) {
+		QJsonObject speed;
+		speed.insert(QStringLiteral("native"), live.rifeMsNative());
+		speed.insert(QStringLiteral("ms720"), live.rifeMs720());
+		speed.insert(QStringLiteral("ms540"), live.rifeMs540());
+		o.insert(QStringLiteral("gpuSpeed"), speed);
+	}
 	o.insert(QStringLiteral("profiles"), profiles_json);
 
 	const QString path = settingsFilePath();
@@ -305,5 +449,3 @@ void QmlBridge::save()
 }
 
 } // namespace fluxa
-
-

@@ -2,48 +2,49 @@
 
 // Fluxa: the frame-processing stage. It sits between video decoding and display:
 //
-//   input source -> decode -> FrameProcessor -> display (libplacebo)
+//   input source -> decode -> FrameProcessor -> sink (display, libplacebo)
 //
-// Default: pass-through. Every frame goes in and the same frame comes out, unchanged.
-// Frame generation (2x, see frame_gen_2x.h) is switched on and off live through LiveState
-// (hotkey Ctrl+G, or FLUXA_FRAMEGEN=2x at startup). The AI model is loaded the first time it is
-// turned on, so nothing is paid if it is never used. Needs a build that includes RIFE.
+// Default: pass-through. Every frame goes in and the same frame comes out, unchanged and at once.
+// Frame generation (frame_gen.h) is switched on and off live through LiveState (hotkey Ctrl+G, the
+// stream menu, the settings page, or FLUXA_FRAMEGEN at startup). The AI model is loaded the first time
+// it is turned on, so nothing is paid if it is never used. Needs a build that includes RIFE.
 //
-// Later milestones fill it in without changing how it is called.
-//
-// Not thread-safe: call it from one thread only (the GUI frame thread does).
+// Frames reach the sink through a callback, because the generator delivers from its own threads, a
+// little later than they went in, and sometimes several for one.
 
 #pragma once
 
 #include <fluxa/frame_stats.h>
 #include <fluxa/input_source.h>
 
+#include <cstdint>
+#include <functional>
 #include <memory>
-#include <vector>
 
 namespace fluxa {
 
-class FrameGen2x;
+class FrameGen;
 
 class FrameProcessor
 {
 public:
-	explicit FrameProcessor(const StreamInfo &info);
+	// Called for every picture to display, in display order, possibly from another thread. Takes
+	// ownership of frame.frame. `frames_lost` is how many source frames were lost before it.
+	using Sink = std::function<void(ChiakiFfmpegFrame frame, int32_t frames_lost)>;
+
+	FrameProcessor(const StreamInfo &info, Sink sink);
 	~FrameProcessor();
 
-	// Takes ownership of `frame` (its AVFrame). Returns the frames to display, in display order.
-	// The caller takes ownership of every returned AVFrame. The returned list stays valid until
-	// the next call to process(). It can be empty (a frame held back for one interval) or hold
-	// more than one frame (frame generation).
-	const std::vector<ChiakiFfmpegFrame> &process(ChiakiFfmpegFrame frame);
+	// Takes ownership of `frame` (its AVFrame). Call from one thread only (the GUI frame thread does).
+	void process(ChiakiFfmpegFrame frame, int32_t frames_lost);
 
 private:
 	void startFrameGen(); // loads the model; sets framegen_failed if that is impossible
 
 	StreamInfo info;
+	Sink sink;
 	FrameStats stats;
-	std::vector<ChiakiFfmpegFrame> output;
-	std::unique_ptr<FrameGen2x> framegen; // null until first turned on (or if it could not start)
+	std::unique_ptr<FrameGen> framegen; // null until first turned on (or if it could not start)
 	bool framegen_failed = false;
 	bool gen_active = false; // what we are currently doing (follows LiveState)
 };

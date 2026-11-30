@@ -129,16 +129,50 @@ FocusScope {
             Layout.preferredWidth: 300
             Layout.fillHeight: true
 
-            FluxaButton {
-                id: frameGenButton
+            Flow {
                 Layout.fillWidth: true
-                implicitHeight: 52
-                fontSize: 20
-                focusPolicy: Qt.StrongFocus
-                enabled: Fluxa.frameGenAvailable
-                active: Fluxa.frameGenRequested
-                text: Fluxa.frameGenRequested ? qsTr("2x  ON") : qsTr("2x  OFF")
-                onClicked: Fluxa.frameGenRequested = !Fluxa.frameGenRequested
+                spacing: 8
+
+                Repeater {
+                    model: [ { l: qsTr("Off"), v: -1 }, { l: qsTr("Auto"), v: 0 }, { l: "2x", v: 2 }, { l: "3x", v: 3 }, { l: "4x", v: 4 } ]
+                    delegate: FluxaButton {
+                        required property var modelData
+                        id: frameGenButton
+                        focusPolicy: Qt.StrongFocus
+                        enabled: Fluxa.frameGenAvailable
+                        implicitHeight: 48
+                        fontSize: 18
+                        text: modelData.l
+                        active: modelData.v < 0 ? !Fluxa.frameGenRequested : (Fluxa.frameGenRequested && Fluxa.frameGenMultiplier === modelData.v)
+                        onClicked: {
+                            if (modelData.v < 0) {
+                                Fluxa.frameGenRequested = false;
+                            } else {
+                                Fluxa.frameGenMultiplier = modelData.v;
+                                Fluxa.frameGenRequested = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: [ { l: qsTr("Best"), v: 0 }, { l: qsTr("Fast"), v: 1 }, { l: qsTr("Turbo"), v: 2 } ]
+                    delegate: FluxaButton {
+                        required property var modelData
+                        focusPolicy: Qt.StrongFocus
+                        enabled: Fluxa.frameGenAvailable
+                        implicitHeight: 44
+                        fontSize: 17
+                        text: modelData.l
+                        active: Fluxa.frameGenQuality === modelData.v
+                        onClicked: Fluxa.frameGenQuality = modelData.v
+                    }
+                }
             }
 
             Label {
@@ -150,14 +184,13 @@ FocusScope {
                     if (!Fluxa.frameGenAvailable)
                         return qsTr("Not part of this build");
                     switch (Fluxa.frameGenMode) {
-                    case 1: return qsTr("Generating: %1 → %2 fps").arg(Fluxa.fpsIn.toFixed(0)).arg(Fluxa.fpsOut.toFixed(0));
+                    case 1: return qsTr("%1x · %2 → %3 fps · load %4%").arg(Fluxa.effectiveMultiplier).arg(Fluxa.fpsIn.toFixed(0)).arg(Fluxa.fpsOut.toFixed(0)).arg(Fluxa.loadPercent);
                     case 2: return qsTr("Paused: too slow for this stream. It tries again soon.");
                     case 3: return qsTr("Could not start. See the log.");
-                    default: return qsTr("Adds one frame between each pair. Ctrl+G toggles it any time.");
+                    default: return qsTr("Pick how many pictures to add. Ctrl+G toggles it any time.");
                     }
                 }
             }
-
             Item { Layout.fillHeight: true }
         }
 
